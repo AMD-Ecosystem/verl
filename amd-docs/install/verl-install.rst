@@ -20,7 +20,7 @@ To use verl `0.9.1 <https://github.com/volcengine/verl/releases/tag/v0.9.1>`__, 
 - **Python:** `3.12 <https://www.python.org/downloads/release/python-31216/>`__
 - **vLLM:** `0.32.0 <https://github.com/vllm-project/vllm/releases/tag/v0.32.0>`__
 - **SGLang:** `0.5.23 <https://github.com/sgl-project/sglang/releases/tag/v0.5.23>`__
-- **Ray:** `2.60.1 <https://github.com/ray-project/ray/releases/tag/ray-2.60.1>`__
+- **Ray:** `2.60.1 <https://github.com/ray-project/ray/releases/tag/ray-2.60.1>`__ (recommended version, preinstalled in the Docker image)
 
 Install verl
 ====================================================================
@@ -43,9 +43,11 @@ Build verl from source
 
       docker build -t verl-release-v0.9.1amd0 -f Dockerfile.rocm .
 
-   This builds an image with verl 0.9.1 and vLLM 0.32.0. The Dockerfile takes
-   ROCm and PyTorch 2.16.0 from its ``rocm/primus:v26.9.1`` base image and
-   installs SGLang 0.5.23 from a pinned source commit.
+   No build arguments are required. The default build creates an image with
+   verl 0.9.1, vLLM 0.32.0, and Ray, so you don't need to install Ray
+   separately. The Dockerfile takes ROCm and PyTorch 2.16.0 from its
+   ``rocm/primus:v26.9.1`` base image and installs SGLang 0.5.23 from a
+   pinned source commit.
 
 3. Run the Docker container:
 

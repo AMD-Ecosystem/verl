@@ -91,6 +91,3 @@ upstream, with an AMD-specific container image and runtime.
 - Ray worker placement includes HIP device visibility handling for
   multi-GPU scheduling on ROCm clusters.
 
-- Layouts span single-node jobs and multi-node clusters, including
-  Slurm-managed Ray deployments.
-
