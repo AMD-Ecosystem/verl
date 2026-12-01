@@ -56,7 +56,10 @@ RUN pip install --no-cache-dir setuptools_scm && \
     # dependency can replace the primus ROCm torch with a CUDA wheel.
     python3 -c 'import torch, pathlib; pathlib.Path("/tmp/rocm-constraints.txt").write_text(f"torch=={torch.__version__}\n")' && \
     pip install --no-cache-dir -c /tmp/rocm-constraints.txt -r requirements/rocm.txt && \
-    MAX_JOBS=64 python3 setup.py develop --no-deps
+    # Without VLLM_TARGET_DEVICE, vLLM checks torch.version.cuda in the isolated build env.
+    # That env installs a CUDA torch wheel, so vLLM tries to build for CUDA and fails on
+    # CUDA_HOME. Pin the ROCm target.
+    VLLM_TARGET_DEVICE=rocm MAX_JOBS=64 python3 setup.py develop --no-deps
 # Put the runtime ROCm (_rocm_sdk_core) ahead of the base image's _rocm_sdk_devel
 # entries. vLLM >= #56190 dlopens libtorch_cpu.so RTLD_GLOBAL before `import torch`;
 # with _rocm_sdk_devel first on LD_LIBRARY_PATH that pulls in devel's comgr/libLLVM
