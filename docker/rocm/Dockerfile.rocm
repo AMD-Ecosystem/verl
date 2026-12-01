@@ -1,5 +1,10 @@
 ARG DEFAULT_BASE=rocm/primus:v26.9.1
 ARG BASE_IMAGE=${DEFAULT_BASE}
+# wandb version shared by the pip install and the wandb-core rebuild (see wandb_core_build).
+ARG WANDB_VERSION=0.29.0
+# Go toolchain and golang.org/x/net used to rebuild wandb-core.
+ARG GO_VERSION=1.27.4
+ARG GOLANG_X_NET_VERSION=v0.62.0
 FROM ${BASE_IMAGE:-$DEFAULT_BASE} AS pytorch_base
 
 FROM pytorch_base AS install_vllm
@@ -41,6 +46,12 @@ RUN pip install --no-cache-dir setuptools_scm && \
     cd vllm && git checkout ${VLLM_TAG} && \
     # Apply only the vllm/ source change; its test file conflicts on v0.32.0.
     git show ${VLLM_PR_61872} -- vllm/ | git apply && \
+    # requirements/rocm.txt caps setuptools<80, which downgrades the base image's
+    # setuptools 80.10.2 to 79.0.1. That older setuptools vendors wheel 0.45.1 and
+    # jaraco.context 5.3.0, which Trivy flags. requirements/common.txt already allows
+    # <81, so use the same cap. pip then keeps the installed 80.10.2, and vllm's
+    # metadata (built from this file by setup.py develop) stays consistent for pip check.
+    sed -i 's/^setuptools>=78.1.1,<80.0.0$/setuptools>=78.1.1,<81.0.0/' requirements/rocm.txt && \
     # requirements/rocm.txt does not pin torch. Without this constraint a
     # dependency can replace the primus ROCm torch with a CUDA wheel.
     python3 -c 'import torch, pathlib; pathlib.Path("/tmp/rocm-constraints.txt").write_text(f"torch=={torch.__version__}\n")' && \
@@ -63,9 +74,34 @@ RUN pip install --no-cache-dir --force-reinstall --no-deps z3-solver==4.15.4.0
 RUN python -c "import vllm, tilelang, xgrammar, tvm_ffi, transformers; \
 from importlib.metadata import version as v; \
 print(*[f'{p} {v(p)}' for p in ['vllm', 'tilelang', 'xgrammar', 'apache-tvm-ffi', 'transformers']], sep=' | ')"
+# Fail early if the vLLM install downgraded setuptools below the base image's 80.x.
+RUN python -c "import setuptools; v = tuple(int(x) for x in setuptools.__version__.split('.')[:2]); \
+assert v >= (80, 0), f'setuptools downgraded to {setuptools.__version__}'; \
+print('setuptools', setuptools.__version__)"
 
+
+# Rebuild wandb-core, the Go binary bundled in the wandb wheel. The wheel's copy is built
+# with Go 1.27.0 and golang.org/x/net v0.58.0, which Trivy flags (Go stdlib and x/net CVEs).
+# This uses the same flags as wandb's core/hatch.py (CGO off, the two build tags, -s -w and
+# main.commit), with a newer Go toolchain and golang.org/x/net. x/net's go.mod also lifts
+# x/crypto, x/sys, x/text, x/sync, x/mod and x/tools; the build uses -mod=vendor, so
+# go mod vendor refreshes the vendored copies. The result is copied over the wheel's binary
+# near the end of the install_sglang stage.
+FROM golang:${GO_VERSION} AS wandb_core_build
+ARG WANDB_VERSION
+ARG GOLANG_X_NET_VERSION
+RUN git clone --depth 1 --branch "v${WANDB_VERSION}" https://github.com/wandb/wandb.git /src/wandb
+WORKDIR /src/wandb/core
+RUN go get "golang.org/x/net@${GOLANG_X_NET_VERSION}" \
+    && go mod vendor \
+    && CGO_ENABLED=0 go build -mod=vendor \
+        -tags "disable_grpc_modules parquet_read_only" \
+        -ldflags "-s -w -X main.commit=$(git -C /src/wandb rev-parse HEAD)" \
+        -o /wandb-core ./cmd/wandb-core \
+    && /wandb-core --help 2>&1 | grep -q "Version: ${WANDB_VERSION}"
 
 FROM install_vllm AS install_verl
+ARG WANDB_VERSION
 # nightly: upstream main at build time. release: the VERL_TAG commit, which
 # stays inside vLLM v0.32.0's transformers range (transformers>=5.16.1,<5.20).
 ARG VERL_SOURCE=release
@@ -94,7 +130,7 @@ RUN cd /workspace && git clone https://github.com/verl-project/verl.git && \
 # botocore, wrapt, and multidict. The PyPI flash-linear-attention wheel
 # omits the ops package, so install it from GitHub and drop the autotune
 # key Triton 3.9 rejects.
-RUN pip install --no-cache-dir 'wandb==0.29.0' \
+RUN pip install --no-cache-dir "wandb==${WANDB_VERSION}" \
     && python3 -c "import wandb; print('wandb', wandb.__version__)"
 RUN pip install --no-cache-dir 'torchao>=0.16.0' \
     && python3 -c "import torchao; print('torchao', torchao.__version__)"
@@ -243,13 +279,34 @@ RUN SP="$(python -c 'import site; print(site.getsitepackages()[0])')" \
     && printf '%s\n' "$SP/_rocm_sdk_core/share/amd_smi" > "$SP/amdsmi.pth" \
     && sed -i 's/rtld_global: bool = True/rtld_global: bool = False/g' \
         "$(python -c 'import rocm_sdk, os; print(os.path.dirname(rocm_sdk.__file__))')/__init__.py"
+# Trivy: linux-libc-dev (kernel UAPI headers) CVEs are fixed in 6.8.0-151.
+# --only-upgrade is a no-op if the package is absent, and headers only, so no runtime change.
 RUN apt-get update && apt-get install -y --no-install-recommends vim \
+    && apt-get install -y --only-upgrade --no-install-recommends linux-libc-dev \
     && rm -rf /var/lib/apt/lists/*
 
 # PD-disaggregation tests import gguf. Same install as pipelines/verl/Dockerfile,
 # constrained so pip cannot replace the primus ROCm torch.
 RUN pip install --no-cache-dir -c /tmp/rocm-constraints.txt gguf \
     && python3 -c "import gguf; print('gguf', getattr(gguf, '__version__', 'ok'))"
+
+# Trivy: virtualenv 21.14.5 -> fixed in 21.14.9 (CVE-2026-113718/113722/113723/113725).
+# Constrained so torch stays on the ROCm build. wheel and jaraco.context are already
+# patched at top level in the base image. The copies Trivy flagged were vendored inside
+# the setuptools 79.0.1 that the vLLM install used to downgrade to; keeping setuptools at
+# 80.x (see the sed on requirements/rocm.txt above) is what removes them.
+RUN pip install --no-cache-dir -c /tmp/rocm-constraints.txt --upgrade "virtualenv>=21.14.9" \
+    && python3 -c "import importlib.metadata as m; print('virtualenv', m.version('virtualenv'))"
+
+# Trivy: replace the wheel's wandb-core with the one rebuilt in wandb_core_build (patched
+# Go toolchain and golang.org/x/net). Kept after the last pip install so a reinstall of
+# wandb cannot restore the stock binary. The check below runs it and compares its version
+# with the installed wandb package.
+COPY --from=wandb_core_build /wandb-core /opt/venv/lib/python3.12/site-packages/wandb/bin/wandb-core
+RUN python3 -c "import os, subprocess, wandb; p = os.path.join(os.path.dirname(wandb.__file__), 'bin', 'wandb-core'); \
+r = subprocess.run([p, '--help'], capture_output=True, text=True); out = r.stdout + r.stderr; \
+assert f'Version: {wandb.__version__}' in out, out; \
+print('wandb-core', wandb.__version__, 'ok')"
 
 # Fail if any later pip step left vLLM with unmet requirements (e.g. a transformers downgrade).
 RUN ! pip check 2>/dev/null | grep -E '^vllm '
@@ -293,6 +350,19 @@ RUN rm -rf /*.whl \
     && rm -rf /root/.triton \
     && rm -rf /workspace/aiter/aiter/jit/build \
     && rm -rf /workspace/TransformerEngine
+
+# Trivy misconfiguration findings (134 in the last scan) are all Dockerfiles and k8s/helm
+# manifests shipped inside the cloned sglang, verl and vllm trees; none are used at runtime.
+# Removed after every install and patch step above so nothing there depends on them.
+RUN find /workspace/sglang /workspace/verl /workspace/vllm -type f \
+        \( -name 'Dockerfile' -o -name 'Dockerfile.*' -o -name '*.Dockerfile' \) -delete \
+    && rm -rf \
+        /workspace/sglang/docker/k8s-sglang-distributed-sts.yaml \
+        /workspace/sglang/docker/k8s-sglang-service.yaml \
+        /workspace/sglang/docs/references/multi_node_deployment/lws_pd/lws-examples/lb.yaml \
+        /workspace/sglang/experimental/sgl-router/tests/e2e/k8s_integration/manifests \
+        /workspace/sglang/sgl-model-gateway/e2e_test/k8s_integration/manifests \
+        /workspace/vllm/examples/deployment/chart-helm
 
 # Training docker manifest
 ARG GIT_COMMIT_TAG=DEV
