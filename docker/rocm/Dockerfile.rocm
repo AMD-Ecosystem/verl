@@ -301,6 +301,12 @@ RUN pip install --no-cache-dir -c /tmp/rocm-constraints.txt gguf \
 RUN pip install --no-cache-dir -c /tmp/rocm-constraints.txt --upgrade "virtualenv>=21.14.9" \
     && python3 -c "import importlib.metadata as m; print('virtualenv', m.version('virtualenv'))"
 
+# Trivy: mlflow 3.17.2 from the base image -> fixed in 3.18.0 (CVE-2026-53995, FileStore
+# path traversal). mlflow pins mlflow-skinny and mlflow-tracing to its own version, so they
+# move with it. 3.18.0 keeps 3.17.2's caps on pandas, numpy and cryptography.
+RUN pip install --no-cache-dir -c /tmp/rocm-constraints.txt --upgrade "mlflow>=3.18.0" \
+    && python3 -c "import importlib.metadata as m; print(*[f'{p} {m.version(p)}' for p in ['mlflow', 'mlflow-skinny', 'mlflow-tracing']], sep=' | ')"
+
 # Trivy: replace the wheel's wandb-core with the one rebuilt in wandb_core_build (patched
 # Go toolchain and golang.org/x/net). Kept after the last pip install so a reinstall of
 # wandb cannot restore the stock binary. The check below runs it and compares its version
@@ -310,6 +316,15 @@ RUN python3 -c "import os, subprocess, wandb; p = os.path.join(os.path.dirname(w
 r = subprocess.run([p, '--help'], capture_output=True, text=True); out = r.stdout + r.stderr; \
 assert f'Version: {wandb.__version__}' in out, out; \
 print('wandb-core', wandb.__version__, 'ok')"
+
+# Trivy: ray/jars/ray_dist.jar bundles jackson-core/jackson-databind 2.18.8 and guava
+# 32.0.1-jre (6 HIGH CVEs). Ray 2.60.1 is the newest release and ships the same jar. The jar
+# is only for Ray's Java workers, which Ray starts only if `java` is on PATH and ray/jars
+# exists; the image has no JRE. Without the directory Ray runs Python workers only, like a
+# build with RAY_INSTALL_JAVA unset. Kept after the last pip install so a reinstall of ray
+# cannot restore the jar.
+RUN rm -rf /opt/venv/lib/python3.12/site-packages/ray/jars \
+    && python3 -c "import ray, os; assert not os.path.exists(os.path.join(os.path.dirname(ray.__file__), 'jars')); print('ray', ray.__version__, 'jars removed')"
 
 # Fail if any later pip step left vLLM with unmet requirements (e.g. a transformers downgrade).
 RUN ! pip check 2>/dev/null | grep -E '^vllm '
