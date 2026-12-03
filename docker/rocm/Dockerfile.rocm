@@ -1,4 +1,4 @@
-ARG DEFAULT_BASE=rocm/primus:v26.9.1
+ARG DEFAULT_BASE=unifiedtrainingdockers.azurecr.io/utd/nightly:primus_rocm10.3_latest
 ARG BASE_IMAGE=${DEFAULT_BASE}
 # wandb version shared by the pip install and the wandb-core rebuild (see wandb_core_build).
 ARG WANDB_VERSION=0.29.0
