@@ -122,8 +122,48 @@ RUN cd /workspace && git clone https://github.com/verl-project/verl.git && \
     git submodule update --init --recursive && \
     sed -i 's/^  vllm: {}/  vllm:\n    disable_custom_all_reduce: True/' /workspace/verl/verl/trainer/config/rollout/rollout.yaml && \
     sed -i 's/^  sglang: {}/  sglang:\n    disable_custom_all_reduce: True\n    attention_backend: triton/' /workspace/verl/verl/trainer/config/rollout/rollout.yaml && \
-    pip install --no-cache-dir . 
-    
+    # geo3k_qwen25vl_7b_megatron_4_4.sh, as shipped at VERL_TAG, does not run on
+    # this image:
+    # - a blank line after "actor_rollout_ref.rollout.name=$ENGINE \" ends the
+    #   python command, so later arguments run as their own commands;
+    # - megatron-bridge 0.6.2 rejects the packed THD inputs Qwen2.5-VL gets with
+    #   use_remove_padding=True, and the dense path then fails in hipBLASLt
+    #   ("Unable to find any suitable algorithms").
+    # The short run that completed used the dense path, Megatron attention
+    # backend "auto", and NVTE_GEMM_BACKEND=TRITON. The unsets match the ROCm
+    # docs; this image otherwise sets NVTE_FUSED_ATTN=1. Scoped to this script
+    # so other examples keep the image GEMM backend. Each edit is a no-op if
+    # upstream already has it. The build fails if a blank line remains inside
+    # the python command.
+    GEO3K_SH=/workspace/verl/verl/experimental/fully_async_policy/shell/geo3k_qwen25vl_7b_megatron_4_4.sh && \
+    python3 - "${GEO3K_SH}" <<'PY' && awk '/^python -m/{f=1} f && /^[[:space:]]*$/{exit 1}' "${GEO3K_SH}" && grep -q 'NVTE_GEMM_BACKEND=${NVTE_GEMM_BACKEND:-TRITON}' "${GEO3K_SH}" && grep -q 'use_remove_padding=False' "${GEO3K_SH}" && pip install --no-cache-dir .
+import re, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+text = p.read_text()
+gemm_anchor = "export CUDA_DEVICE_MAX_CONNECTIONS=1 # For megatron communication/computation overlapping\n"
+gemm = gemm_anchor + (
+    "export NVTE_GEMM_BACKEND=${NVTE_GEMM_BACKEND:-TRITON}\n"
+    "unset NVTE_FLASH_ATTN NVTE_FUSED_ATTN NVTE_UNFUSED_ATTN\n"
+)
+if "NVTE_GEMM_BACKEND" not in text:
+    if gemm_anchor not in text:
+        raise SystemExit("geo3k script: GEMM anchor not found")
+    text = text.replace(gemm_anchor, gemm, 1)
+hydra_anchor = "    algorithm.adv_estimator=grpo \\\n"
+hydra = hydra_anchor + (
+    "    actor_rollout_ref.model.use_remove_padding=False \\\n"
+    "    actor_rollout_ref.actor.megatron.override_transformer_config.attention_backend=auto \\\n"
+    "    ++actor_rollout_ref.ref.megatron.override_transformer_config.attention_backend=auto \\\n"
+)
+if "use_remove_padding=False" not in text:
+    if hydra_anchor not in text:
+        raise SystemExit("geo3k script: hydra anchor not found")
+    text = text.replace(hydra_anchor, hydra, 1)
+text, _ = re.subn(r"(actor_rollout_ref\.rollout\.name=\$ENGINE \\\n)\n", r"\1", text, count=1)
+p.write_text(text)
+PY
+ 
 # Qwen3.5 extras, matching pipelines/verl/Dockerfile (nightly path).
 # This verl pin imports megatron.bridge, so it gets megatron-bridge 0.6.2
 # (already registers qwen3_asr with exist_ok), megatron-energon 7.4.1, and
