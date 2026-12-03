@@ -107,7 +107,7 @@ FROM install_vllm AS install_verl
 ARG WANDB_VERSION
 # nightly: upstream main at build time. release: the VERL_TAG commit, which
 # stays inside vLLM v0.32.0's transformers range (transformers>=5.16.1,<5.20).
-ARG VERL_SOURCE=release
+ARG VERL_SOURCE=nightly
 ARG VERL_TAG="3503bec3420dbb8ee67f8c9da6c0721570ae75ac"
 RUN cd /workspace && git clone https://github.com/verl-project/verl.git && \
     cd verl && \
@@ -321,6 +321,17 @@ print('wandb-core', wandb.__version__, 'ok')"
 # cannot restore the jar.
 RUN rm -rf /opt/venv/lib/python3.12/site-packages/ray/jars \
     && python3 -c "import ray, os; assert not os.path.exists(os.path.join(os.path.dirname(ray.__file__), 'jars')); print('ray', ray.__version__, 'jars removed')"
+
+# The torch 2.17 nightly no longer exposes torch.jit.script, but megatron-core, apex and
+# flash_attn call it at import time. Forward it to torch.jit._script.script, which the
+# same build still ships. Remove once the base torch provides torch.jit.script again.
+RUN python3 -c "import torch.jit._script as s; assert hasattr(s, 'script')" \
+    && JIT="$(python3 -c 'import importlib.util as u; print(u.find_spec("torch.jit").origin)')" \
+    && printf '\n%s\n%s\n%s\n' \
+        "if 'script' not in globals():" \
+        "    from torch.jit._script import script" \
+        "" >> "$JIT" \
+    && python3 -c "import torch.jit as j; assert hasattr(j, 'script'); print('torch.jit.script ok')"
 
 # Fail if any later pip step left vLLM with unmet requirements (e.g. a transformers downgrade).
 RUN ! pip check 2>/dev/null | grep -E '^vllm '
