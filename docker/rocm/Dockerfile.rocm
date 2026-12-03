@@ -352,21 +352,33 @@ COPY docker/rocm/patches/hip-fp8-e8m0.patch \
      docker/rocm/patches/fp8-disable-vectorize.patch \
      docker/rocm/patches/qwen-image-pad-decode.patch \
      /tmp/verl-patches/
+# A patch is skipped (with a SKIP line in the build log) only when its target
+# file does not exist in the tree being patched, e.g. verl/utils/qat/* and
+# verl/experimental/agent_loop/* were removed upstream. Any other patch failure
+# still fails the build.
 RUN set -eu \
+    && apply_patch() { \
+         p="$1"; d="$2"; \
+         if patch -d "$d" -p1 --forward --batch --dry-run < "$p" > /tmp/patch.out 2>&1; then \
+           patch -d "$d" -p1 --forward --batch < "$p"; \
+         elif grep -q "can't find file to patch" /tmp/patch.out; then \
+           echo "SKIP $(basename "$p"): target file not present in $d"; \
+         else \
+           cat /tmp/patch.out; return 1; \
+         fi; \
+       } \
     && for site in /opt/venv/lib/python*/site-packages; do \
-         patch -d "${site}" -p1 --forward --batch < /tmp/verl-patches/hip-fp8-e8m0.patch && \
-         patch -d "${site}" -p1 --forward --batch < /tmp/verl-patches/hip-fp8-e4m3-ocp.patch && \
-         patch -d "${site}" -p1 --forward --batch < /tmp/verl-patches/hip-fp4-gfx942.patch && \
-         patch -d "${site}" -p1 --forward --batch < /tmp/verl-patches/hip-fp4-atomic-store.patch && \
-         patch -d "${site}" -p1 --forward --batch < /tmp/verl-patches/fp4-disable-vectorize.patch && \
-         patch -d "${site}" -p1 --forward --batch < /tmp/verl-patches/fp4-scale-div.patch && \
-         patch -d "${site}" -p1 --forward --batch < /tmp/verl-patches/fp8-disable-vectorize.patch && \
-         patch -d "${site}" -p1 --forward --batch < /tmp/verl-patches/qwen-image-pad-decode.patch; \
+         for p in hip-fp8-e8m0.patch hip-fp8-e4m3-ocp.patch hip-fp4-gfx942.patch hip-fp4-atomic-store.patch \
+                  fp4-disable-vectorize.patch fp4-scale-div.patch fp8-disable-vectorize.patch \
+                  qwen-image-pad-decode.patch; do \
+           apply_patch "/tmp/verl-patches/$p" "$site"; \
+         done; \
        done \
-    && patch -d /workspace/verl -p1 --forward --batch < /tmp/verl-patches/fp4-disable-vectorize.patch \
-    && patch -d /workspace/verl -p1 --forward --batch < /tmp/verl-patches/fp4-scale-div.patch \
-    && patch -d /workspace/verl -p1 --forward --batch < /tmp/verl-patches/fp8-disable-vectorize.patch \
-    && patch -d /workspace/verl -p1 --forward --batch < /tmp/verl-patches/qwen-image-pad-decode.patch \
+    && for p in fp4-disable-vectorize.patch fp4-scale-div.patch fp8-disable-vectorize.patch \
+             qwen-image-pad-decode.patch; do \
+         apply_patch "/tmp/verl-patches/$p" /workspace/verl; \
+       done \
+    && rm -f /tmp/patch.out \
     && rm -rf /tmp/verl-patches
 
 # Clean build artifacts and caches
