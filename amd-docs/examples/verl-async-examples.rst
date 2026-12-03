@@ -25,7 +25,8 @@ The `geo3k_qwen25vl_7b_megatron_4_4.sh <https://github.com/AMD-Ecosystem/verl/bl
       export HF_TOKEN=your_token
       # or: hf auth login
       cd /workspace/verl
-      bash verl/experimental/fully_async_policy/shell/data_model_preparation/prepare_geo3k_qwen25vl_7b_megatron_4_4.sh
+      wget https://raw.githubusercontent.com/AMD-Ecosystem/verl/refs/heads/amd-integration/verl/experimental/fully_async_policy/shell/data_model_preparation/prepare_geo3k_qwen25vl_7b_megatron_4_4.sh
+      bash prepare_geo3k_qwen25vl_7b_megatron_4_4.sh
 
 2. Run the example:
 
@@ -57,7 +58,8 @@ example launches fully asynchronous DAPO reinforcement learning training using `
       export HF_TOKEN=your_token
       # or: hf auth login
       cd /workspace/verl
-      bash verl/experimental/fully_async_policy/shell/data_model_preparation/prepare_dapo_7b_math_fsdp2_4_4.sh
+      wget https://raw.githubusercontent.com/AMD-Ecosystem/verl/refs/heads/amd-integration/verl/experimental/fully_async_policy/shell/data_model_preparation/prepare_dapo_7b_math_fsdp2_4_4.sh
+      bash prepare_dapo_7b_math_fsdp2_4_4.sh
 
 2. Update dependencies:
 
