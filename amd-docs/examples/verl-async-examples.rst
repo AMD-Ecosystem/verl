@@ -61,13 +61,7 @@ example launches fully asynchronous DAPO reinforcement learning training using `
       wget https://raw.githubusercontent.com/AMD-Ecosystem/verl/refs/heads/amd-integration/verl/experimental/fully_async_policy/shell/data_model_preparation/prepare_dapo_7b_math_fsdp2_4_4.sh
       bash prepare_dapo_7b_math_fsdp2_4_4.sh
 
-2. Update dependencies:
-
-   .. code-block:: bash
-
-      pip install --upgrade 'accelerate>=1.14.0'
-
-3. Run the example:
+2. Run the example:
 
    .. code-block:: bash
 
