@@ -15,7 +15,7 @@ To use verl `0.9.1 <https://github.com/volcengine/verl/releases/tag/v0.9.1>`__, 
 
 - **ROCm version:** `10.2.0 <https://rocm.docs.amd.com/en/docs-10.2.0/>`__
 - **Operating system:** Ubuntu 24.04
-- **GPU platform:** AMD Instinct™ MI300X, MI325X, MI350X and MI355X
+- **GPU platform:** AMD Instinct™ MI300X, MI325X, MI350X, and MI355X
 - **PyTorch:** `2.16.0 <https://hub.docker.com/r/rocm/primus/tags?name=v26.9.1-pytorch2.16-te2.20>`__
 - **Python:** `3.12 <https://www.python.org/downloads/release/python-31216/>`__
 - **vLLM:** `0.32.0 <https://github.com/vllm-project/vllm/releases/tag/v0.32.0>`__
@@ -104,7 +104,7 @@ After starting the container, verify that verl and ROCm are working correctly.
       python -c "import torch; print(torch.cuda.is_available()); print(torch.cuda.get_device_name(0))"
 
    This should print ``True`` and the name of your AMD Instinct GPU (for example,
-   ``AMD Instinct MI300X``, ``MI325X``,  ``MI350X`` or ``MI355X``).
+   ``AMD Instinct MI300X``, ``MI325X``, ``MI350X``, or ``MI355X``).
 
 3. Verify key dependency versions:
 

@@ -59,7 +59,7 @@ verl provides the following features:
   as efficient actor model resharding through the 3D-HybridEngine to
   reduce memory and communication overhead.
 
-- **Models and configuration:** Supports common model families such as
+- **Models and Configuration:** Supports common model families such as
   Qwen, Llama, Gemma, and DeepSeek via Hugging Face, with YAML-based
   configuration and example scripts for datasets such as GSM8K.
 
