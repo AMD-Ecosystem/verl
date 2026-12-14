@@ -25,7 +25,7 @@ and inference, improving overall performance.
 verl is part of the `AMD LLM Extension toolkit
 <https://rocm.docs.amd.com/projects/llmextension/en/docs-26.11/>`__.
 
-The verl public repository is located at `https://github.com/AMD-Ecosystem/verl <https://github.com/AMD-Ecosystem/verl>`__.
+The verl public repository is located at `https://github.com/AMD-Ecosystem/verl/tree/release/0.9.1.amd0 <https://github.com/AMD-Ecosystem/verl/tree/release/0.9.1.amd0>`__.
 
 .. grid:: 2
   :gutter: 3
