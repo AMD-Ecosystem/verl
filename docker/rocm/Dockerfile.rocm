@@ -1,4 +1,4 @@
-ARG DEFAULT_BASE=unifiedtrainingdockers.azurecr.io/utd/nightly:primus_rocm10.3_latest
+ARG DEFAULT_BASE=rocm/primus:v26.10
 ARG BASE_IMAGE=${DEFAULT_BASE}
 # wandb version shared by the pip install and the wandb-core rebuild (see wandb_core_build).
 ARG WANDB_VERSION=0.29.0
@@ -34,32 +34,40 @@ RUN cd /workspace \
     && cd .. \
     && rm -fr causal-conv1d
 
-# vLLM v0.32.0 — same version as verl's CUDA stack (pyproject.toml / uv.lock: vllm==0.32.0).
-# PR #44972 (ROCm cuMem zeroing), #46009 (MoE weight storage) and #60367 (host
-# access to sleep-mode cuMem; supersedes the unmerged #51369) are already in v0.32.0.
-ARG VLLM_TAG="5df63a7203cdb9328d824a27b682e77c7b9928be"
-# [Bugfix][ROCm] Restore MoE weight padding dropped by #46009 (merged after v0.32.0)
-# Ref: https://github.com/vllm-project/vllm/pull/61872
-ARG VLLM_PR_61872="3b43d2b01c2fb667101746e1acd33b6a3c9d0863"
+# vLLM v0.34.0 from source (matches Dockerfile.rocm103). vLLM ships a Rust frontend, so a
+# Rust toolchain (the channel pinned by the tag's rust-toolchain.toml) is needed at build time.
+ENV CARGO_HOME=/root/.cargo \
+    RUSTUP_HOME=/root/.rustup \
+    PATH=/root/.cargo/bin:${PATH}
+
+ARG VLLM_REPO=https://github.com/vllm-project/vllm.git
+ARG VLLM_TAG="v0.34.0"
 RUN pip install --no-cache-dir setuptools_scm && \
-    cd /workspace && git clone https://github.com/vllm-project/vllm && \
-    cd vllm && git checkout ${VLLM_TAG} && \
-    # Apply only the vllm/ source change; its test file conflicts on v0.32.0.
-    git show ${VLLM_PR_61872} -- vllm/ | git apply && \
-    # requirements/rocm.txt caps setuptools<80, which downgrades the base image's
-    # setuptools 80.10.2 to 79.0.1. That older setuptools vendors wheel 0.45.1 and
-    # jaraco.context 5.3.0. requirements/common.txt already allows
-    # <81, so use the same cap. pip then keeps the installed 80.10.2, and vllm's
-    # metadata (built from this file by setup.py develop) stays consistent for pip check.
-    sed -i 's/^setuptools>=78.1.1,<80.0.0$/setuptools>=78.1.1,<81.0.0/' requirements/rocm.txt && \
+    git clone --depth 1 --branch ${VLLM_TAG} ${VLLM_REPO} /workspace/vllm && \
+    cd /workspace/vllm && \
+    TOOLCHAIN="$(grep '^channel' rust-toolchain.toml | sed 's/.*= *"\(.*\)"/\1/')" && \
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none && \
+    rustup toolchain install "${TOOLCHAIN}" --profile minimal && \
+    rustup default "${TOOLCHAIN}" && \
+    python3 tools/use_existing_torch.py && \
     # requirements/rocm.txt does not pin torch. Without this constraint a
     # dependency can replace the primus ROCm torch with a CUDA wheel.
     python3 -c 'import torch, pathlib; pathlib.Path("/tmp/rocm-constraints.txt").write_text(f"torch=={torch.__version__}\n")' && \
+    pip install --no-cache-dir -c /tmp/rocm-constraints.txt -r requirements/build/rust.txt && \
     pip install --no-cache-dir -c /tmp/rocm-constraints.txt -r requirements/rocm.txt && \
     # Build without pip's isolated build env. That env installs a CUDA torch wheel, so vLLM
     # cannot detect ROCm (it checks torch.version.hip) and fails. Without isolation the build
     # uses the base image's ROCm torch and the build tools installed above.
-    VLLM_TARGET_DEVICE=rocm MAX_JOBS=64 pip install --no-cache-dir --no-build-isolation --no-deps -e .
+    VLLM_TARGET_DEVICE=rocm MAX_JOBS=64 CARGO_BUILD_JOBS=16 pip install --no-cache-dir --no-build-isolation --no-deps -e .
+
+# vLLM 0.34 fixes for ROCm (same patch set as Dockerfile.rocm103; Python-only, no rebuild).
+COPY docker/rocm/patches/vllm-0.34-rocm-*.patch /tmp/vllm-patches/
+RUN cd /workspace/vllm \
+    && for p in vllm-0.34-rocm-mxfp8-block32-scales-switch vllm-0.34-rocm-cumem-pinned-backup \
+                vllm-0.34-rocm-mxfp8-linear-opaque-op; do git apply -v "/tmp/vllm-patches/${p}.patch" || exit 1; done \
+    && rm -rf /tmp/vllm-patches
+ENV VLLM_ROCM_MXFP8_BLOCK32_SCALES=0
+
 # Put the runtime ROCm (_rocm_sdk_core) ahead of the base image's _rocm_sdk_devel
 # entries. vLLM >= #56190 dlopens libtorch_cpu.so RTLD_GLOBAL before `import torch`;
 # with _rocm_sdk_devel first on LD_LIBRARY_PATH that pulls in devel's comgr/libLLVM
@@ -69,11 +77,11 @@ RUN pip install --no-cache-dir setuptools_scm && \
 # Set after the vLLM build so compilation keeps the base image's environment.
 ENV ROCM_CORE=/opt/venv/lib/python3.12/site-packages/_rocm_sdk_core
 ENV LD_LIBRARY_PATH="${ROCM_CORE}/lib:${ROCM_CORE}/lib/rocm_sysdeps/lib:${LD_LIBRARY_PATH}"
-# Keep tilelang (0.1.10 from vLLM's requirements; apache-tvm-ffi==0.1.11 also
-# satisfies xgrammar==0.2.8). The base image installs z3-solver as an .egg, so
-# libz3.so.4.15 is not at site-packages/z3/lib where tilelang's RUNPATH looks;
-# reinstall the same version from the wheel.
-RUN pip install --no-cache-dir --force-reinstall --no-deps z3-solver==4.15.4.0
+# Re-pin tilelang to 0.1.15 (matches Dockerfile.rocm103). The base image installs
+# z3-solver as an .egg, so libz3.so.4.15 is not at site-packages/z3/lib where
+# tilelang's RUNPATH looks; reinstall the same version from the wheel.
+RUN pip install --no-cache-dir -c /tmp/rocm-constraints.txt "tilelang==0.1.15" \
+    && pip install --no-cache-dir --force-reinstall --no-deps z3-solver==4.15.4.0
 RUN python -c "import vllm, tilelang, xgrammar, tvm_ffi, transformers; \
 from importlib.metadata import version as v; \
 print(*[f'{p} {v(p)}' for p in ['vllm', 'tilelang', 'xgrammar', 'apache-tvm-ffi', 'transformers']], sep=' | ')"
@@ -135,8 +143,6 @@ RUN cd /workspace && git clone https://github.com/verl-project/verl.git && \
 # key Triton 3.9 rejects.
 RUN pip install --no-cache-dir "wandb==${WANDB_VERSION}" \
     && python3 -c "import wandb; print('wandb', wandb.__version__)"
-RUN pip install --no-cache-dir 'torchao>=0.16.0' \
-    && python3 -c "import torchao; print('torchao', torchao.__version__)"
 RUN pip install --no-cache-dir torchdata \
     && python3 -c "from torchdata.stateful_dataloader import StatefulDataLoader; import torchdata; print('torchdata', torchdata.__version__)"
 RUN pip install --no-cache-dir cupy-rocm-7-0 \
@@ -145,10 +151,7 @@ RUN pip install --no-cache-dir \
         codetiming \
         pylatexenc \
         qwen-vl-utils \
-    && pip install --no-cache-dir --no-deps \
-        "git+https://github.com/fla-org/flash-linear-attention.git" \
-    && f=/opt/venv/lib/python3.12/site-packages/fla/ops/cp/chunk_delta_h.py \
-    && { [ ! -f "$f" ] || sed -i "s/key=\\['HV', 'K', 'V', 'BT'\\]/key=['HV', 'K', 'V']/" "$f"; } \
+        "flash-linear-attention==0.5.2" \
     && pip install --no-cache-dir --no-deps \
         "megatron-bridge==0.6.2" \
         "megatron-energon==7.4.1" \
@@ -178,30 +181,19 @@ ENV SGLANG_ATTENTION_BACKEND=triton
 # build envs cannot import it (torch_memory_saver fails). Put the SDK's own hipcc
 # first on PATH for this stage, as causal-conv1d already does by absolute path.
 ENV PATH="${ROCM_PATH}/bin:${PATH}"
-ARG SGLANG_TAG="0801cc05ed202544e2e5c67d6b0a1d454de54fca"
+ARG SGLANG_TAG="v0.5.23"
 
-RUN cd /workspace && git clone https://github.com/sgl-project/sglang.git && \
-    cd sglang && git checkout ${SGLANG_TAG} && \
+RUN cd /workspace && git clone --depth 1 --branch ${SGLANG_TAG} https://github.com/sgl-project/sglang.git && \
+    cd sglang && \
     # [Bugfix][ROCm] Fix vllm fused_add_rms_norm 6-arg crash on non-AITER path
     # Ref: https://github.com/sgl-project/sglang/pull/32034
     sed -zi 's/            out = torch.empty_like(x)\n            residual_out = torch.empty_like(x)\n            if post_residual_addition is not None:\n                residual = residual + post_residual_addition\n            fused_add_rms_norm(\n                out, x, residual_out, residual, self.weight.data, self.variance_epsilon\n            )\n            return out, residual_out/            if post_residual_addition is not None:\n                residual = residual + post_residual_addition\n            residual = residual.contiguous()\n            fused_add_rms_norm(x, residual, self.weight.data, self.variance_epsilon)\n            return x, residual/' \
       python/sglang/srt/layers/layernorm.py && \
     sed -zi 's/                out = torch.empty_like(x)\n                residual_out = torch.empty_like(x)\n                if post_residual_addition is not None:\n                    residual = residual + post_residual_addition\n                fused_add_rms_norm(\n                    out, x, residual_out, residual, w, self.variance_epsilon\n                )\n                return out, residual_out/                if post_residual_addition is not None:\n                    residual = residual + post_residual_addition\n                residual = residual.contiguous()\n                fused_add_rms_norm(x, residual, w, self.variance_epsilon)\n                return x, residual/' \
       python/sglang/srt/layers/layernorm.py && \
-    # [Bugfix][VLM] Qwen2.5-VL vision rotary embedding vs transformers >5.8:
-    # forward(seqlen) became forward(position_ids), so the GPU scalar sglang passes
-    # in hit "cuda:0 and cpu" against the CPU inv_freq buffer and killed the
-    # scheduler. Build the sequence locally so both transformers APIs work.
-    sed -zi 's|        max_grid_size = grid_thw\[:, 1:\]\.max()\n        rotary_pos_emb_full = self\.rotary_pos_emb(max_grid_size)|        max_grid_size = int(grid_thw[:, 1:].max())\n        # transformers >5.8 changed forward(seqlen) to forward(position_ids); build\n        # the sequence here so both APIs work. inv_freq stays on CPU like pos_ids.\n        inv_freq = self.rotary_pos_emb.inv_freq\n        seq = torch.arange(max_grid_size, device=inv_freq.device, dtype=inv_freq.dtype)\n        rotary_pos_emb_full = torch.outer(seq, inv_freq)|' \
-      python/sglang/srt/models/qwen2_5_vl.py && \
-    # transformers>=5.12 already registers qwen3_asr; this SGLang commit must not fail on re-register.
-    sed -i 's/AutoConfig.register("qwen3_asr", Qwen3ASRConfig)/AutoConfig.register("qwen3_asr", Qwen3ASRConfig, exist_ok=True)/' \
-      python/sglang/srt/configs/qwen3_asr.py && \
-    sed -i 's/AutoConfig.register("qwen3_asr_thinker", Qwen3ASRThinkerConfig)/AutoConfig.register("qwen3_asr_thinker", Qwen3ASRThinkerConfig, exist_ok=True)/' \
-      python/sglang/srt/configs/qwen3_asr.py && \
     sed -i 's|^\[\[tool.setuptools-rust.ext-modules\]\]|# [[tool.setuptools-rust.ext-modules]]|; s|^target = "sglang.srt.grpc._core"|# target = "sglang.srt.grpc._core"|; s|^path = "../rust/sglang-grpc/Cargo.toml"|# path = "../rust/sglang-grpc/Cargo.toml"|; s|^binding = "PyO3"|# binding = "PyO3"|' python/pyproject.toml && \
     python3 -c 'import torch, pathlib; pathlib.Path("/tmp/rocm-constraints.txt").write_text(f"torch=={torch.__version__}\n")' && \
-    # Versions vLLM v0.32.0 requires. SGLang's own pins for these (xgrammar 0.2.7,
+    # Versions vLLM requires. SGLang's own pins for these (xgrammar 0.2.7,
     # outlines 0.1.11, llguidance <0.8, timm 1.0.16) would downgrade vLLM's deps,
     # so they are not installed here and vLLM's versions are enforced instead.
     printf '%s\n' 'xgrammar==0.2.8' 'outlines_core==0.2.14' 'llguidance>=1.7.0,<1.8.0' 'timm>=1.0.17' > /tmp/vllm-constraints.txt && \
@@ -239,14 +231,7 @@ RUN cd /workspace && git clone https://github.com/sgl-project/sglang.git && \
       uvicorn \
       uvloop \
       watchfiles && \
-    pip install --no-cache-dir --no-build-isolation --no-deps ./python && \
-    cd sgl-kernel && cp pyproject_rocm.toml pyproject.toml && rm -rf build && \
-    sed -i 's|f"--amdgpu-target={amdgpu_target}"|"--offload-arch=gfx942", "--offload-arch=gfx950"|' setup_rocm.py && \
-    sed -i '/amdgpu_target not in \["gfx942", "gfx950"\]/,/sys.exit(1)/d' setup_rocm.py && \
-    # primus v26.8+ torch headers need C++20; this SGLang commit still passes -std=c++17.
-    sed -i 's/-std=c++17/-std=c++20/' setup_rocm.py && \
-    sed -zi 's/#if HIP_FP8_TYPE_FNUZ\n#include <c10\/util\/Float8_e4m3fnuz.h>\nusing FP8_TYPE = c10::Float8_e4m3fnuz;\nconstexpr auto FP8_E4M3_MAX = 224.0f;\n#else\n#if HIP_FP8_TYPE_E4M3\n#include <c10\/util\/Float8_e4m3fn.h>\nusing FP8_TYPE = c10::Float8_e4m3fn;\nC10_HOST_DEVICE constexpr auto FP8_E4M3_MAX = std::numeric_limits<FP8_TYPE>::max();\n#else\n#error "fp8 is not supported in this processor (arch < gfx942)."\n#endif  \/\/ HIP_FP8_TYPE_E4M3\n#endif  \/\/ HIP_FP8_TYPE_FNUZ/#if defined(__gfx942__)\n#include <c10\/util\/Float8_e4m3fnuz.h>\nusing FP8_TYPE = c10::Float8_e4m3fnuz;\nconstexpr auto FP8_E4M3_MAX = 224.0f;\n#else\n#include <c10\/util\/Float8_e4m3fn.h>\nusing FP8_TYPE = c10::Float8_e4m3fn;\nC10_HOST_DEVICE constexpr auto FP8_E4M3_MAX = std::numeric_limits<FP8_TYPE>::max();\n#endif  \/\/ __gfx942__/' include/utils.h && \
-    python setup_rocm.py install
+    pip install --no-cache-dir --no-build-isolation --no-deps ./python
 
 # [Patch] megatron-core attention backend: assert → warn + override
 # Base image sets NVTE_FLASH_ATTN=0/NVTE_FUSED_ATTN=1 which conflicts with
