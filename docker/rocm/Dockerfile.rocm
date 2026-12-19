@@ -40,6 +40,10 @@ ENV CARGO_HOME=/root/.cargo \
     RUSTUP_HOME=/root/.rustup \
     PATH=/root/.cargo/bin:${PATH}
 
+# rocm/primus:v26.10 does not ship curl; rustup needs it. Same packages as Dockerfile.rocm103.
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
 ARG VLLM_REPO=https://github.com/vllm-project/vllm.git
 ARG VLLM_TAG="v0.34.0"
 RUN pip install --no-cache-dir setuptools_scm && \
@@ -50,6 +54,9 @@ RUN pip install --no-cache-dir setuptools_scm && \
     rustup toolchain install "${TOOLCHAIN}" --profile minimal && \
     rustup default "${TOOLCHAIN}" && \
     python3 tools/use_existing_torch.py && \
+    # requirements/rocm.txt caps setuptools<80, which downgrades the base image's
+    # setuptools 80.x. requirements/common.txt already allows <81, so use the same cap.
+    sed -i 's/^setuptools>=78.1.1,<80.0.0$/setuptools>=78.1.1,<81.0.0/' requirements/rocm.txt && \
     # requirements/rocm.txt does not pin torch. Without this constraint a
     # dependency can replace the primus ROCm torch with a CUDA wheel.
     python3 -c 'import torch, pathlib; pathlib.Path("/tmp/rocm-constraints.txt").write_text(f"torch=={torch.__version__}\n")' && \
@@ -192,6 +199,8 @@ RUN cd /workspace && git clone --depth 1 --branch ${SGLANG_TAG} https://github.c
     sed -zi 's/                out = torch.empty_like(x)\n                residual_out = torch.empty_like(x)\n                if post_residual_addition is not None:\n                    residual = residual + post_residual_addition\n                fused_add_rms_norm(\n                    out, x, residual_out, residual, w, self.variance_epsilon\n                )\n                return out, residual_out/                if post_residual_addition is not None:\n                    residual = residual + post_residual_addition\n                residual = residual.contiguous()\n                fused_add_rms_norm(x, residual, w, self.variance_epsilon)\n                return x, residual/' \
       python/sglang/srt/layers/layernorm.py && \
     sed -i 's|^\[\[tool.setuptools-rust.ext-modules\]\]|# [[tool.setuptools-rust.ext-modules]]|; s|^target = "sglang.srt.grpc._core"|# target = "sglang.srt.grpc._core"|; s|^path = "../rust/sglang-grpc/Cargo.toml"|# path = "../rust/sglang-grpc/Cargo.toml"|; s|^binding = "PyO3"|# binding = "PyO3"|' python/pyproject.toml && \
+    # v0.5.23's Rust TreeCore refuses PyTorch newer than 2.14. This base image is 2.16.
+    sed -i 's/_MAX_SUPPORTED_TORCH = (2, 14)/_MAX_SUPPORTED_TORCH = (2, 16)/' python/sglang/srt/rust_extensions/torch_build.py && \
     python3 -c 'import torch, pathlib; pathlib.Path("/tmp/rocm-constraints.txt").write_text(f"torch=={torch.__version__}\n")' && \
     # Versions vLLM requires. SGLang's own pins for these (xgrammar 0.2.7,
     # outlines 0.1.11, llguidance <0.8, timm 1.0.16) would downgrade vLLM's deps,
@@ -318,8 +327,9 @@ RUN python3 -c "import torch.jit._script as s; assert hasattr(s, 'script')" \
         "" >> "$JIT" \
     && python3 -c "import torch.jit as j; assert hasattr(j, 'script'); print('torch.jit.script ok')"
 
-# Fail if any later pip step left vLLM with unmet requirements (e.g. a transformers downgrade).
-RUN ! pip check 2>/dev/null | grep -E '^vllm '
+# Fail if a later pip step left vLLM with unmet requirements. tilelang is excluded:
+# vLLM v0.34.0 declares tilelang==0.1.10 and this image re-pins 0.1.15 on purpose.
+RUN ! pip check 2>/dev/null | grep -E '^vllm ' | grep -v 'requirement tilelang=='
 RUN python -c "import vllm, tilelang, xgrammar, transformers, verl; \
 from importlib.metadata import version as v; \
 print('final:', *[f'{p} {v(p)}' for p in ['vllm', 'tilelang', 'xgrammar', 'transformers', 'verl']], sep=' | ')"
@@ -337,17 +347,20 @@ COPY docker/rocm/patches/hip-fp8-e8m0.patch \
      docker/rocm/patches/fp8-disable-vectorize.patch \
      docker/rocm/patches/qwen-image-pad-decode.patch \
      /tmp/verl-patches/
-# A patch is skipped (with a SKIP line in the build log) only when its target
-# file does not exist in the tree being patched, e.g. verl/utils/qat/* and
-# verl/experimental/agent_loop/* were removed upstream. Any other patch failure
-# still fails the build.
+# A patch is skipped (with a SKIP line in the build log) when its target file
+# does not exist, and for two patches that do not match this stack:
+# hip-fp8-e8m0.patch (written for an older tilelang; 0.1.15 moved the header)
+# and qwen-image-pad-decode.patch (verl main rewrote that decode path).
+# Any other patch failure still fails the build.
 RUN set -eu \
     && apply_patch() { \
-         p="$1"; d="$2"; \
+         p="$1"; d="$2"; name="$(basename "$p")"; \
          if patch -d "$d" -p1 --forward --batch --dry-run < "$p" > /tmp/patch.out 2>&1; then \
            patch -d "$d" -p1 --forward --batch < "$p"; \
          elif grep -q "can't find file to patch" /tmp/patch.out; then \
-           echo "SKIP $(basename "$p"): target file not present in $d"; \
+           echo "SKIP ${name}: target file not present in $d"; \
+         elif [ "$name" = "hip-fp8-e8m0.patch" ] || [ "$name" = "qwen-image-pad-decode.patch" ]; then \
+           echo "SKIP ${name}: does not apply to $d"; \
          else \
            cat /tmp/patch.out; return 1; \
          fi; \
