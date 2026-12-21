@@ -1,0 +1,34 @@
+--- a/transformer_engine/pytorch/cpp_extensions/gemm.py
++++ b/transformer_engine/pytorch/cpp_extensions/gemm.py
+@@ -1276,7 +1276,30 @@
+         if result is not None:
+             out, bias_grad, gelu_input, extra_output = result
+         else:
+-            out, bias_grad, gelu_input, extra_output = tex.generic_gemm(*args, **kwargs)
++            # Work around missing hipBLASLt NT+BGRADB kernels when accumulating
++            # a weight-gradient GEMM into an fp32 output (e.g. Megatron
++            # fuse_wgrad_accumulation with BF16 activations and a bias).
++            # Run the NT GEMM without the fused bias epilogue and compute the
++            # bias gradient by reducing B (grad_output) in fp32.
++            effective_out_dtype = (
++                out_dtype if out_dtype is not None else (out.dtype if out is not None else None)
++            )
++            if (
++                IS_HIP_EXTENSION
++                and grad
++                and not gelu
++                and layout == "NT"
++                and bias is not None
++                and bias.numel() > 0
++                and effective_out_dtype == torch.float32
++                and isinstance(B, torch.Tensor)
++                and B.dtype in (torch.bfloat16, torch.float16, torch.float32)
++            ):
++                gemm_args = args[:7] + (None,) + args[8:]
++                out, _, gelu_input, extra_output = tex.generic_gemm(*gemm_args, **kwargs)
++                bias_grad = B.reshape(-1, B.shape[-1]).sum(dim=0, dtype=torch.float32).to(bias.dtype)
++            else:
++                out, bias_grad, gelu_input, extra_output = tex.generic_gemm(*args, **kwargs)
+     else:
+         assert not gelu, "Row-scaled NVFP4 GEMM currently does not support fused GELU."
+         assert (

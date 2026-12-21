@@ -357,6 +357,7 @@ COPY docker/rocm/patches/hip-fp8-e8m0.patch \
      docker/rocm/patches/fp4-scale-div.patch \
      docker/rocm/patches/fp8-disable-vectorize.patch \
      docker/rocm/patches/qwen-image-pad-decode.patch \
+     docker/rocm/patches/te-hipblaslt-nt-fp32-bgrad.patch \
      /tmp/verl-patches/
 # A patch is skipped (with a SKIP line in the build log) when its target file
 # does not exist, and for two patches that do not match this stack:
@@ -379,7 +380,7 @@ RUN set -eu \
     && for site in /opt/venv/lib/python*/site-packages; do \
          for p in hip-fp8-e8m0.patch hip-fp8-e4m3-ocp.patch hip-fp4-gfx942.patch hip-fp4-atomic-store.patch \
                   fp4-disable-vectorize.patch fp4-scale-div.patch fp8-disable-vectorize.patch \
-                  qwen-image-pad-decode.patch; do \
+                  qwen-image-pad-decode.patch te-hipblaslt-nt-fp32-bgrad.patch; do \
            apply_patch "/tmp/verl-patches/$p" "$site"; \
          done; \
        done \
