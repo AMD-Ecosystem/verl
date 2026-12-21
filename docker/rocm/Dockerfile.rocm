@@ -242,6 +242,17 @@ RUN cd /workspace && git clone --depth 1 --branch ${SGLANG_TAG} https://github.c
       watchfiles && \
     pip install --no-cache-dir --no-build-isolation --no-deps ./python
 
+# Build ROCm sgl_kernel (sglang-kernel) from SGLang v0.5.23's kernels/aot tree.
+# Both -std=c++20 (for primus v26.10 torch 2.16 headers) and the include/utils.h
+# __gfx942__ FP8 guard (for dual-arch gfx942 + gfx950 builds) are still required.
+RUN cd /workspace/sglang/python/sglang/kernels/aot && \
+    cp pyproject_rocm.toml pyproject.toml && rm -rf build && \
+    sed -i 's|f"--amdgpu-target={amdgpu_target}"|"--offload-arch=gfx942", "--offload-arch=gfx950"|' setup_rocm.py && \
+    sed -i 's/-std=c++17/-std=c++20/' setup_rocm.py && \
+    sed -zi 's/#if HIP_FP8_TYPE_FNUZ\n#include <c10\/util\/Float8_e4m3fnuz.h>\nusing FP8_TYPE = c10::Float8_e4m3fnuz;\nconstexpr auto FP8_E4M3_MAX = 224.0f;\n#else\n#if HIP_FP8_TYPE_E4M3\n#include <c10\/util\/Float8_e4m3fn.h>\nusing FP8_TYPE = c10::Float8_e4m3fn;\nC10_HOST_DEVICE constexpr auto FP8_E4M3_MAX = std::numeric_limits<FP8_TYPE>::max();\n#else\n#error "fp8 is not supported in this processor (arch < gfx942)."\n#endif  \/\/ HIP_FP8_TYPE_E4M3\n#endif  \/\/ HIP_FP8_TYPE_FNUZ/#if defined(__gfx942__)\n#include <c10\/util\/Float8_e4m3fnuz.h>\nusing FP8_TYPE = c10::Float8_e4m3fnuz;\nconstexpr auto FP8_E4M3_MAX = 224.0f;\n#else\n#include <c10\/util\/Float8_e4m3fn.h>\nusing FP8_TYPE = c10::Float8_e4m3fn;\nC10_HOST_DEVICE constexpr auto FP8_E4M3_MAX = std::numeric_limits<FP8_TYPE>::max();\n#endif  \/\/ __gfx942__/' include/utils.h && \
+    python setup_rocm.py install && \
+    python3 -c "import sgl_kernel; from sgl_kernel import gelu_and_mul, gelu_tanh_and_mul, silu_and_mul"
+
 # [Patch] megatron-core attention backend: assert → warn + override
 # Base image sets NVTE_FLASH_ATTN=0/NVTE_FUSED_ATTN=1 which conflicts with
 # megatron-core's attention_backend config (flash or auto).
