@@ -1,0 +1,22 @@
+--- a/verl/workers/qat/kernel/fp4_cuda.py
++++ b/verl/workers/qat/kernel/fp4_cuda.py
+@@ -20,6 +20,8 @@
+ tilelang.set_log_level("WARNING")
+ pass_configs = {
+     tilelang.PassConfigKey.TL_DISABLE_WARP_SPECIALIZED: True,
++    # HIP codegen rejects 8-lane index ramps ("Ramp of more than 4 lanes").
++    tilelang.PassConfigKey.TIR_DISABLE_VECTORIZE: True,
+ }
+ 
+ __all__ = ["fp4_grouped_fake_quant_kernel", "fp4_quant_kernel"]
+--- a/verl/workers/qat/kernel/fp8_cuda.py
++++ b/verl/workers/qat/kernel/fp8_cuda.py
+@@ -22,6 +22,8 @@
+ tilelang.set_log_level("WARNING")
+ pass_configs = {
+     tilelang.PassConfigKey.TL_DISABLE_WARP_SPECIALIZED: True,
++    # HIP codegen rejects 8-lane index ramps ("Ramp of more than 4 lanes").
++    tilelang.PassConfigKey.TIR_DISABLE_VECTORIZE: True,
+ }
+ 
+ __all__ = [

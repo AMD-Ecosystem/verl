@@ -1,0 +1,15 @@
+--- a/verl/workers/kernel/linear_cross_entropy/triton/lce_cuda.py
++++ b/verl/workers/kernel/linear_cross_entropy/triton/lce_cuda.py
+@@ -43,7 +43,11 @@
+ try:
+     import triton
+     import triton.language as tl
+-    from triton.language.extra.cuda import libdevice
++    try:
++        from triton.language.extra import libdevice
++    except ImportError:
++        # Older Triton: CUDA-only namespace (fails on ROCm with __nv_tanhf).
++        from triton.language.extra.cuda import libdevice
+ 
+     HAVE_TRITON = True
+     SUPPORT_CUDA_TMA = is_cuda_available and get_device_capability()[0] >= 9 and hasattr(tl, "make_tensor_descriptor")
