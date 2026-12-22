@@ -360,10 +360,8 @@ COPY docker/rocm/patches/hip-fp8-e8m0.patch \
      docker/rocm/patches/te-hipblaslt-nt-fp32-bgrad.patch \
      /tmp/verl-patches/
 # A patch is skipped (with a SKIP line in the build log) when its target file
-# does not exist, and for two patches that do not match this stack:
-# hip-fp8-e8m0.patch (written for an older tilelang; 0.1.15 moved the header)
-# and qwen-image-pad-decode.patch (verl main rewrote that decode path).
-# Any other patch failure still fails the build.
+# does not exist, and for qwen-image-pad-decode.patch (verl main rewrote that
+# decode path). Any other patch failure still fails the build.
 RUN set -eu \
     && apply_patch() { \
          p="$1"; d="$2"; name="$(basename "$p")"; \
@@ -371,7 +369,7 @@ RUN set -eu \
            patch -d "$d" -p1 --forward --batch < "$p"; \
          elif grep -q "can't find file to patch" /tmp/patch.out; then \
            echo "SKIP ${name}: target file not present in $d"; \
-         elif [ "$name" = "hip-fp8-e8m0.patch" ] || [ "$name" = "qwen-image-pad-decode.patch" ]; then \
+         elif [ "$name" = "qwen-image-pad-decode.patch" ]; then \
            echo "SKIP ${name}: does not apply to $d"; \
          else \
            cat /tmp/patch.out; return 1; \

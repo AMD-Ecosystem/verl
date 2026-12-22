@@ -1,10 +1,10 @@
 diff -ruN tilelang/src/tl_templates/hip/hip_fp8.h tilelang/src/tl_templates/hip/hip_fp8.h
 --- a/tilelang/src/tl_templates/hip/hip_fp8.h	2026-11-05 15:47:23.308718058 -0500
 +++ b/tilelang/src/tl_templates/hip/hip_fp8.h	2026-11-05 15:47:23.312718087 -0500
-@@ -98,9 +98,38 @@
-     return static_cast<float>(static_cast<hip_fp8_e5_t>(*this));
-   }
- };
+@@ -159,9 +159,38 @@
+       (static_cast<unsigned int>(value.data) << 8));
+ }
+ 
 -// Note: E8M0 types are not supported in current HIP version
 -// using fp8_e8_t = __hip_fp8_e8m0_fnuz;
 -// using fp8_e8_2_t = __hip_fp8x2_e8m0_fnuz;
