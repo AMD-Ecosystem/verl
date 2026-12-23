@@ -1,7 +1,7 @@
-diff --git a/verl/utils/qat/fp4.py b/verl/utils/qat/fp4.py
---- a/verl/utils/qat/fp4.py
-+++ b/verl/utils/qat/fp4.py
-@@ -51,7 +51,9 @@ def _round_up_to_power_of_two(value):
+diff --git a/verl/workers/qat/kernel/fp4_cuda.py b/verl/workers/qat/kernel/fp4_cuda.py
+--- a/verl/workers/qat/kernel/fp4_cuda.py
++++ b/verl/workers/qat/kernel/fp4_cuda.py
+@@ -42,7 +42,9 @@ def _round_up_to_power_of_two(value):
  
  def _mxfp4_scale(amax):
      """Match DeepSeek-V4's FP4 UE8M0 scale recipe."""

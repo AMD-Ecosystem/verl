@@ -1,0 +1,23 @@
+diff --git a/verl/workers/qat/kernel/nvfp4.py b/verl/workers/qat/kernel/nvfp4.py
+--- a/verl/workers/qat/kernel/nvfp4.py
++++ b/verl/workers/qat/kernel/nvfp4.py
+@@ -57,9 +57,16 @@ def _fp4_quant_fast_math() -> bool:
+     )
+ 
+ 
+-@triton.jit
+-def _rcp_approx(x):
+-    return tl.inline_asm_elementwise("rcp.approx.ftz.f32 $0, $1;", "=f,f", [x], dtype=tl.float32, is_pure=True, pack=1)
++if torch.version.hip is not None:
++    @triton.jit
++    def _rcp_approx(x):
++        return 1.0 / x
++else:
++    @triton.jit
++    def _rcp_approx(x):
++        return tl.inline_asm_elementwise(
++            "rcp.approx.ftz.f32 $0, $1;", "=f,f", [x], dtype=tl.float32, is_pure=True, pack=1
++        )
+ 
+ 
+ @triton.jit

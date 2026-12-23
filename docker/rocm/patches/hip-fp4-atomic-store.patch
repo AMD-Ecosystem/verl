@@ -49,14 +49,24 @@ diff -ruN a/tilelang/src/tl_templates/hip/hip_fp4.h b/tilelang/src/tl_templates/
  
    TL_DEVICE void set_x(fp4_e2_t val) {
      __x = (__x & 0xF0u) | (val.__x & 0x0Fu);
-@@ -247,11 +262,25 @@
+@@ -247,11 +262,35 @@
  }
  
  // Store a single FP4 element into a packed fp4_e2_2_t array.
 +// Adjacent elements share a byte. A plain read-modify-write races when those
 +// elements are stored by different threads, so update one nibble with a
 +// 32-bit compare-and-swap and leave the rest of the word unchanged.
++// Skip atomicCAS for private/stack memory (e.g. local fragment arrays), where
++// AMDGPU flat atomics are undefined behavior and corrupt even bytes.
  TL_DEVICE void tl_fp4_packed_store(fp4_e2_2_t *packed, int idx, fp4_e2_t val) {
++  if (__builtin_amdgcn_is_private(packed)) {
++    if (idx & 1) {
++      packed[idx >> 1].set_y(val);
++    } else {
++      packed[idx >> 1].set_x(val);
++    }
++    return;
++  }
 -  if (idx & 1) {
 -    packed[idx >> 1].set_y(val);
 -  } else {

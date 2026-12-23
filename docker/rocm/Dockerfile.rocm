@@ -359,6 +359,7 @@ COPY docker/rocm/patches/hip-fp8-e8m0.patch \
      docker/rocm/patches/te-hipblaslt-nt-fp32-bgrad.patch \
      docker/rocm/patches/fp-fp8-tilelang-disable-vectorize.patch \
      docker/rocm/patches/lce-triton-libdevice-backend-neutral.patch \
+     docker/rocm/patches/nvfp4-rocm-rcp.patch \
      /tmp/verl-patches/
 # A patch is skipped (with a SKIP line in the build log) when its target file
 # does not exist, and for qwen-image-pad-decode.patch (verl main rewrote that
@@ -380,12 +381,14 @@ RUN set -eu \
          for p in hip-fp8-e8m0.patch hip-fp8-e4m3-ocp.patch hip-fp4-gfx942.patch hip-fp4-atomic-store.patch \
                   fp4-disable-vectorize.patch fp4-scale-div.patch fp8-disable-vectorize.patch \
                   fp-fp8-tilelang-disable-vectorize.patch lce-triton-libdevice-backend-neutral.patch \
+                  nvfp4-rocm-rcp.patch \
                   qwen-image-pad-decode.patch te-hipblaslt-nt-fp32-bgrad.patch; do \
            apply_patch "/tmp/verl-patches/$p" "$site"; \
          done; \
        done \
     && for p in fp4-disable-vectorize.patch fp4-scale-div.patch fp8-disable-vectorize.patch \
              fp-fp8-tilelang-disable-vectorize.patch lce-triton-libdevice-backend-neutral.patch \
+             nvfp4-rocm-rcp.patch \
              qwen-image-pad-decode.patch; do \
          apply_patch "/tmp/verl-patches/$p" /workspace/verl; \
        done \
